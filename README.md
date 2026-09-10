@@ -27,9 +27,15 @@ Everything runs locally. No Sonos cloud account, no server, no login — just yo
 
 ## Building
 
-1. Open the project in **Android Studio** (Hedgehog or newer).
-2. If prompted about a missing Gradle wrapper, accept the offer to create one (or run `gradle wrapper` if you have Gradle installed locally).
-3. Let Gradle sync, then **Run** on your phone (enable USB debugging in Developer Options).
+**Android Studio** (Hedgehog or newer): open the project, let Gradle sync, then **Run** on your phone (enable USB debugging in Developer Options).
+
+**Command line:** the Gradle wrapper is included, so no local Gradle install is needed — just a JDK 17+ and the Android SDK (point to it with `ANDROID_HOME` or a `local.properties` containing `sdk.dir=…`).
+
+```bash
+./gradlew assembleDebug
+```
+
+The debug APK lands in `app/build/outputs/apk/debug/`.
 
 No secrets are baked into the build. API keys and tokens are entered in the app's Settings screen and stored **encrypted on the device** (AES-256-GCM via the Android Keystore; hardware-backed where the phone supports it). They are excluded from Android backups and device transfers.
 
