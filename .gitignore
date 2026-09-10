@@ -1,0 +1,17 @@
+*.iml
+.gradle/
+local.properties
+.idea/
+.DS_Store
+build/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Signing material and release outputs — never commit these
+*.jks
+*.keystore
+keystore.properties
+release/
+*.apk
+*.aab

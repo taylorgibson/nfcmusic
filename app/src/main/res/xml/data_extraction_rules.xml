@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Keep the app's stored data (Spotify secret, Plex token in the settings
+  DataStore) off Google cloud backup and out of device-to-device transfers.
+  allowBackup="false" already disables adb/cloud backup; these rules additionally
+  cover Android 12+ device transfer, which allowBackup does not.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" />
+        <exclude domain="sharedpref" />
+        <exclude domain="database" />
+        <exclude domain="external" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" />
+        <exclude domain="sharedpref" />
+        <exclude domain="database" />
+        <exclude domain="external" />
+    </device-transfer>
+</data-extraction-rules>
