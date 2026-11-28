@@ -27,9 +27,9 @@ Everything runs locally. No Sonos cloud account, no server, no login — just yo
 
 ## Building
 
-**Android Studio** (Hedgehog or newer): open the project, let Gradle sync, then **Run** on your phone (enable USB debugging in Developer Options).
+**Android Studio** (2026.2.2 or newer, which supports Android Gradle Plugin 9.5): open the project, let Gradle sync, then **Run** on your phone (enable USB debugging in Developer Options).
 
-**Command line:** the Gradle wrapper is included, so no local Gradle install is needed — just a JDK 17+ and the Android SDK (point to it with `ANDROID_HOME` or a `local.properties` containing `sdk.dir=…`).
+**Command line:** the Gradle wrapper is included, so no local Gradle install is needed — just a JDK (17 through 25) and the Android SDK (point to it with `ANDROID_HOME` or a `local.properties` containing `sdk.dir=…`).
 
 ```bash
 ./gradlew assembleDebug
