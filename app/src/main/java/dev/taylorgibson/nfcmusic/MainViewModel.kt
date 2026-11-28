@@ -28,6 +28,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -140,6 +141,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // Gate the slower lookups on elapsed time, not a loop counter — 0L means
             // "refresh on the first successful poll" (however long settings took to load).
             var lastSecondaryMs = 0L
+            var lastRelocateMs = 0L
             while (isActive) {
                 val s = settings.value
                 if (s.hasSpeaker) {
@@ -155,18 +157,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         val coordUid = position?.trackUri
                             ?.let { GROUPED_MEMBER_URI.find(it)?.groupValues?.get(1) }
                         if (coordUid != null && coordUid != s.speakerUid) {
-                            var ip = ipForUid(coordUid)
-                            if (ip == null) {
-                                // Unknown coordinator: topology is stale, refresh now.
-                                runCatching { refreshGroupState(sonos, s.speakerUid) }
-                                ip = ipForUid(coordUid)
+                            val snapshot = fetchFromCoordinator(sonos, coordUid, s.speakerUid)
+                            if (snapshot != null) {
+                                position = snapshot.position
+                                state = snapshot.state
+                                coordinatorIp = snapshot.ip
+                            } else {
+                                // Coordinator can't be located. A grouped member reports
+                                // PLAYING no matter what the group is doing, so its own
+                                // state is not evidence of music — show nothing rather
+                                // than hold the screen awake on a false positive.
+                                position = null
+                                state = "STOPPED"
+                                coordinatorIp = null
+                                lastSecondaryMs = 0L  // re-read the topology next poll
                             }
-                            if (ip != null) {
-                                val coordinator = SonosClient(ip)
-                                position = coordinator.getPositionInfo()
-                                state = coordinator.getTransportState()
-                            }
-                            coordinatorIp = ip
                         } else {
                             coordinatorIp = null
                         }
@@ -180,6 +185,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         if (now - lastSecondaryMs >= 10_000) {
                             try {
                                 refreshGroupState(sonos, s.speakerUid)
+                                syncSpeakerAddress(s)
                                 // A slaved member controls its own volume; a coordinator
                                 // (or standalone) controls the whole group.
                                 volume = when {
@@ -198,12 +204,111 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         // single-poll failures; only report offline when it persists.
                         consecutiveFailures++
                         if (consecutiveFailures >= 3) {
-                            nowPlaying = nowPlaying.copy(reachable = false)
+                            // Once the speaker is unreachable, the last state we saw is
+                            // no longer evidence that music is playing. Drop it so the
+                            // screen can sleep instead of staying lit on stale data.
+                            nowPlaying = nowPlaying.copy(transportState = "STOPPED", reachable = false)
+                            coordinatorIp = null
+                        }
+                        // The speaker's address is assigned by the router and can
+                        // change (new lease, router/settings change). Find it again by
+                        // its permanent id rather than polling a dead address forever.
+                        val now = System.currentTimeMillis()
+                        if (consecutiveFailures >= 2 && now - lastRelocateMs >= 30_000) {
+                            lastRelocateMs = now
+                            if (relocateSpeaker(s)) {
+                                consecutiveFailures = 0
+                                lastSecondaryMs = 0L
+                                continue  // poll the new address right away
+                            }
                         }
                     }
                 }
                 delay(2000)
             }
+        }
+    }
+
+    private class CoordinatorSnapshot(val position: PositionInfo?, val state: String, val ip: String)
+
+    /**
+     * Reads now-playing from the group coordinator. Returns null when the
+     * coordinator can't be located at all; throws when it is known but not
+     * answering (a transient failure the caller counts like any other).
+     */
+    private suspend fun fetchFromCoordinator(
+        member: SonosClient,
+        coordUid: String,
+        mainUid: String,
+    ): CoordinatorSnapshot? {
+        val cached = ipForUid(coordUid)
+        var failure: Exception? = null
+        if (cached != null) {
+            try {
+                val coordinator = SonosClient(cached)
+                return CoordinatorSnapshot(
+                    coordinator.getPositionInfo(), coordinator.getTransportState(), cached,
+                )
+            } catch (e: Exception) {
+                failure = e  // the cached address may be out of date; re-read it below
+            }
+        }
+        runCatching { refreshGroupState(member, mainUid) }
+        val fresh = ipForUid(coordUid) ?: return null
+        if (fresh == cached) throw failure ?: return null
+        val coordinator = SonosClient(fresh)
+        return CoordinatorSnapshot(
+            coordinator.getPositionInfo(), coordinator.getTransportState(), fresh,
+        )
+    }
+
+    /**
+     * Keeps the saved address in step with the household topology, which lists
+     * every speaker's current address by permanent id. Also catches the case
+     * where the old address was handed to a different speaker.
+     */
+    private suspend fun syncSpeakerAddress(s: AppSettings) {
+        val me = zoneGroups.flatMap { it.members }.firstOrNull { it.uid == s.speakerUid } ?: return
+        if (me.ip.isNotBlank() && me.ip != s.speakerIp) {
+            store.saveSpeaker(me.ip, s.speakerName, s.speakerUid)
+        }
+    }
+
+    private var relocating = false
+
+    /**
+     * Looks for the main speaker at a new address: first by asking any other
+     * speaker we already know, then by network discovery. Saves the new address
+     * and returns true if it moved.
+     */
+    private suspend fun relocateSpeaker(s: AppSettings): Boolean {
+        if (relocating || !s.hasSpeaker || s.speakerUid.isBlank()) return false
+        relocating = true
+        try {
+            val peers = zoneGroups.flatMap { it.members }
+                .map { it.ip }
+                .filter { it.isNotBlank() && it != s.speakerIp }
+                .distinct()
+            for (peer in peers) {
+                val me = runCatching { SonosClient(peer).getZoneGroups() }.getOrNull()
+                    ?.flatMap { it.members }
+                    ?.firstOrNull { it.uid == s.speakerUid }
+                    ?: continue
+                if (me.ip.isNotBlank() && me.ip != s.speakerIp) {
+                    store.saveSpeaker(me.ip, s.speakerName, s.speakerUid)
+                    return true
+                }
+                break  // a peer answered and still lists the old address; try discovery
+            }
+            val found = runCatching { SonosDiscovery.discover(getApplication()) }.getOrNull()
+                ?.firstOrNull { it.uid == s.speakerUid }
+            if (found != null && found.ip != s.speakerIp) {
+                store.saveSpeaker(found.ip, s.speakerName, s.speakerUid)
+                return true
+            }
+            return false
+        } finally {
+            relocating = false
         }
     }
 
@@ -218,7 +323,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             busyMessage = "Loading tag…"
             try {
-                val tag = PlaybackCoordinator(settings.value).play(link)
+                val tag = try {
+                    PlaybackCoordinator(settings.value).play(link)
+                } catch (e: java.io.IOException) {
+                    // Couldn't connect: if the speaker has moved to a new address,
+                    // find it and try once more so the tap still works.
+                    val unreachable = e is java.net.SocketException ||
+                        e is java.net.SocketTimeoutException
+                    if (!unreachable || !relocateSpeaker(settings.value)) throw e
+                    PlaybackCoordinator(store.settings.first()).play(link)
+                }
                 currentScreen = Screen.NOW_PLAYING
                 // A tap should present the full now-playing view; enable full screen
                 // if it isn't already (never turns it off).

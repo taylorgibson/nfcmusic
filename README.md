@@ -88,6 +88,7 @@ Shortened share links (`spotify.link`, `link.deezer.com`, `t.co`, …) aren't re
 
 - **"was rejected by the Sonos"** — the service isn't linked to your Sonos household, or the account token didn't match. Confirm it plays from the Sonos app first. Album/playlist tags are more reliable than single-track tags.
 - **Plex plays nothing / skips tracks** — the *speaker* (not just the phone) must reach the Plex URL, so use the LAN address, never `localhost`.
+- **Speaker's network address changed** (new router lease, router or Sonos settings change) — handled automatically: the app tracks the speaker by its permanent ID and finds its new address within about 30 seconds. No need to re-pick it in Settings.
 - **Nothing found during speaker discovery** — some routers block multicast between wireless clients ("AP/client isolation"). If the Sonos app on the same phone can see the speakers, this app should too.
 - **No cover art for a Spotify playlist toast** — the client-credentials flow only sees public playlists. The now-playing art comes from the Sonos itself and always works.
 - **"offline" badge flickers** — it only appears after several consecutive failed polls; battery speakers (e.g. Move) that nap their Wi-Fi are the usual cause and it clears on its own.
